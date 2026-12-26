@@ -2,10 +2,12 @@ from .. import advanced, config, db, http
 from ..model import room as mroom, exc, user as muser
 from ..web import app
 from . import auth
+from .converters import RoomTokenConverter
 
 from flask import abort, jsonify, g, Blueprint, request, make_response, Response
 from werkzeug.http import http_date, parse_options_header
 from os import path, fstat
+import re
 import urllib.parse
 import time
 
@@ -202,6 +204,126 @@ BAD_NAME_CHARS = {c: None for c in range(32)}
 BAD_DESCRIPTION_CHARS = {c: None for c in range(32) if not (0x09 <= c <= 0x0A)}
 
 
+@rooms.post("/rooms")
+@auth.global_admin_required
+def create_room():
+    """
+    Creates a new room.
+
+    This request takes a JSON object as request body containing the details of the room to create.
+    The invoking user must be a global admin.
+
+    The new room is created with the server's default permissions (i.e. readable, accessible,
+    writable, and uploadable by ordinary users); use [the room update
+    endpoint](#put-roomroom) to change them.
+
+    Note that the new room is *empty*: it contains no messages at all.  Some clients wait for a
+    message to arrive before they consider a community usable, and so will appear to hang rather
+    than fail on a room that nobody has posted in; if that matters to the caller then it should post
+    a message of its own after creating the room.
+
+    # Body
+
+    - `token` — The room token, as used in URLs; this must consist of `a`-`z`, `A`-`Z`, `0`-`9`, `_`
+      and `-` characters, and be no longer than 64 characters.  Tokens are case-insensitive: a room
+      cannot be created if one differing only in case already exists.
+    - `name` — The room name typically shown to users, e.g. `"Sodoku Solvers"`.  UTF-8 encoded;
+      newlines, tabs and other control characters (i.e. all codepoints below `0x20`) will be
+      stripped out.  Must not be empty once those characters are removed.
+    - `description` — Optional longer description of the room, e.g. `"All the best sodoku
+      discussion!"`.  UTF-8 encoded, and permits newlines and tabs; other control characters below
+      `0x20` will be stripped out.  May be omitted, `null`, or an empty string for a room with no
+      description.
+
+    # Return value
+
+    On success this endpoint returns a 201 (Created) status code (*not* 200) and a JSON object of
+    the new room's details, exactly as would be returned by the [single-room
+    endpoint](#get-roomroom).
+
+    # Error status codes
+
+    - 400 Bad Request — if the given `token` or `name` is missing or unacceptable.
+
+    - 403 Forbidden — if the invoking user is not a global admin.
+
+    - 409 Conflict — if a room with the given token (compared case-insensitively) already exists.
+    """
+
+    req = request.json
+    if not isinstance(req, dict):
+        app.logger.warning(f"Room creation: expected a JSON object body, not {type(req)}")
+        abort(http.BAD_REQUEST)
+
+    token = req.get('token')
+    # The same restriction the <Room:room> URL component applies; a token that can't appear in a URL
+    # would produce a room that no client could reach.
+    if not isinstance(token, str) or not re.fullmatch(RoomTokenConverter.regex, token):
+        app.logger.warning(f"Room creation with invalid token: {token!r}")
+        abort(http.BAD_REQUEST)
+
+    name = req.get('name')
+    if not isinstance(name, str):
+        app.logger.warning(f"Room creation with invalid name: {type(name)} != str")
+        abort(http.BAD_REQUEST)
+    name = name.translate(BAD_NAME_CHARS)
+    if len(name) == 0:
+        app.logger.warning("Room creation with empty name")
+        abort(http.BAD_REQUEST)
+
+    description = req.get('description')
+    if description is not None:
+        if not isinstance(description, str):
+            app.logger.warning(f"Room creation: invalid description: {type(description)} != str")
+            abort(http.BAD_REQUEST)
+        description = description.translate(BAD_DESCRIPTION_CHARS)
+        if len(description) == 0:
+            description = None
+
+    try:
+        room = mroom.Room.create(token=token, name=name, description=description)
+    except exc.AlreadyExists:
+        app.logger.warning(f"Room creation failed: room '{token}' already exists")
+        abort(http.CONFLICT)
+
+    resp = make_response(jsonify(get_room_info(room)))
+    resp.status_code = http.CREATED
+    return resp
+
+
+@rooms.delete("/room/<RoomToken:token>")
+@auth.global_admin_required
+def delete_room(token):
+    """
+    Deletes a room, including all of the posts, files, permissions, and bans within it.
+
+    This is permanent and cannot be undone.  The invoking user must be a global admin: a room admin
+    administers a room, but removing one from the server entirely is a server-level operation.
+
+    This request takes no body.
+
+    # URL Parameters
+
+    - `token` — The token of the room to delete.
+
+    # Return value
+
+    On success this endpoint returns a 200 status code and an empty json object.
+
+    # Error status codes
+
+    - 403 Forbidden — if the invoking user is not a global admin.
+
+    - 404 Not Found — if no room with the given token exists.  A caller removing a room it no longer
+      wants can treat this the same as success: either way the room is gone.
+    """
+
+    # Not a <Room:room> component, unlike the other room endpoints, so that a room that isn't there
+    # gets a Not Found rather than whatever the routing layer makes of an unmatched rule.
+    mroom.Room(token=token).delete()
+    return jsonify({})
+
+
 @rooms.put("/room/<Room:room>")
 @auth.admin_required
 def update_room(room):
@@ -342,7 +464,7 @@ def get_permission_info(room):
     return jsonify({k: addExtraPermInfo(v) for k, v in room.permissions.items()})
 
 
-@rooms.get("/room/<Room:room>/permissions/<SessionID:sid>")
+@rooms.get("/room/<Room:room>/permissions/<AnySessionID:sid>")
 @auth.mod_required
 def get_user_permission_info(room, sid):
     """
@@ -376,7 +498,7 @@ def get_future_permission_info(room):
     return jsonify(room.future_permissions)
 
 
-@rooms.get("/room/<Room:room>/futurePermissions/<SessionID:sid>")
+@rooms.get("/room/<Room:room>/futurePermissions/<AnySessionID:sid>")
 @auth.mod_required
 def get_user_future_permissions(room, sid):
     """
@@ -392,7 +514,7 @@ def get_user_future_permissions(room, sid):
     return jsonify(room.user_future_permissions(user))
 
 
-@rooms.post("/room/<Room:room>/permissions/<SessionID:sid>")
+@rooms.post("/room/<Room:room>/permissions/<AnySessionID:sid>")
 @auth.mod_required
 def set_permissions(room, sid):
     """
@@ -492,7 +614,7 @@ def set_permissions(room, sid):
     return jsonify(res)
 
 
-@rooms.post("/room/<Room:room>/futurePermissions/<SessionID:sid>")
+@rooms.post("/room/<Room:room>/futurePermissions/<AnySessionID:sid>")
 @auth.mod_required
 def set_future_permissions(room, sid):
     """
@@ -962,7 +1084,7 @@ def serve_file_with_ignored_filename(room, fileId, filename):
     return serve_file(room=room, fileId=fileId)
 
 
-@rooms.delete("/room/<Room:room>/all/<SessionID:sid>")
+@rooms.delete("/room/<Room:room>/all/<AnySessionID:sid>")
 def delete_all_posts(room, sid):
     """
     Deletes all posts from a room made by a user
@@ -980,14 +1102,17 @@ def delete_all_posts(room, sid):
     - 403 Forbidden — if the invoking user does not have access to the room.
     - 404 Not Found — if the user we are deleting posts from made no posts in this room.
     """
-    user = muser.User(session_id=sid, autovivify=False)
+
+    user = muser.User(session_id=sid, try_blinding=True, autovivify=False)
+
     deleted, _ = room.delete_all_posts(user, deleter=g.user)
+
     if not deleted:
         abort(http.NOT_FOUND)
     return jsonify({})
 
 
-@rooms.delete("/rooms/all/<SessionID:sid>")
+@rooms.delete("/rooms/all/<AnySessionID:sid>")
 def delete_user_posts_from_all_rooms(sid):
     """
     Deletes all posts from all rooms by a given user.
@@ -1005,7 +1130,7 @@ def delete_user_posts_from_all_rooms(sid):
     """
     deletions = {}
     total = 0
-    user = muser.User(session_id=sid, autovivify=False)
+    user = muser.User(session_id=sid, try_blinding=True, autovivify=False)
     for room in mroom.get_accessible_rooms(g.user):
         try:
             count, _ = room.delete_all_posts(user, deleter=g.user)
