@@ -165,3 +165,16 @@
 ; INFO, or DEBUG.
 ;
 ;level = WARNING
+
+
+[advanced_subscription]
+
+; Gate selected rooms behind a subscription entitlement token (see
+; advanced-subscription.md).  Disabled by default.
+;
+;enabled = no
+;audience = advanced-sogs-1
+;scope = community:advanced
+;issuer_ed_pk =
+;rooms = lobby
+;moderator_bypass = yes

@@ -22,3 +22,7 @@ capabilities = {
 if config.REQUIRE_BLIND_KEYS:
     # indicate blinding required if configured to do so
     capabilities.add('blind')
+
+if getattr(config, 'ADVANCED_SUBSCRIPTION_ENABLED', False):
+    # Advanced rooms on this server require an X-Advanced-Entitlement token.
+    capabilities.add('entitlement-v1')

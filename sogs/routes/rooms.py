@@ -1,4 +1,4 @@
-from .. import config, db, http
+from .. import advanced, config, db, http
 from ..model import room as mroom, exc, user as muser
 from ..web import app
 from . import auth
@@ -32,6 +32,30 @@ def get_room_info(room):
         'write': room.check_write(g.user),
         'upload': room.check_upload(g.user),
     }
+
+    if advanced.room_requires_entitlement(room.token):
+        rr['advanced'] = True
+        rr['required_scope'] = config.ADVANCED_SUBSCRIPTION_SCOPE
+        # Reflect entitlement in the effective permissions shown to clients:
+        # without a valid token (and without moderator bypass) the room is
+        # discoverable but not readable/writable/uploadable.
+        entitled = False
+        if g.user is not None:
+            if config.ADVANCED_SUBSCRIPTION_MODERATOR_BYPASS and room.check_moderator(g.user):
+                entitled = True
+            else:
+                try:
+                    advanced.verify_request_entitlement(
+                        request.headers.get('X-Advanced-Entitlement'), subject=g.user.session_id
+                    )
+                    entitled = True
+                except advanced.EntitlementError:
+                    entitled = False
+        rr['entitlement_required'] = not entitled
+        if not entitled:
+            rr['read'] = False
+            rr['write'] = False
+            rr['upload'] = False
 
     if room.description is not None:
         rr['description'] = room.description
@@ -753,6 +777,7 @@ def poll_room_info(room, info_updated):
 
 @rooms.post("/room/<Room:room>/file")
 @auth.user_required
+@auth.advanced_required
 def upload_file(room):
     """
     Uploads a file to a room.

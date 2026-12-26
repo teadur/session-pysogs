@@ -1,7 +1,7 @@
 from flask import abort, request, jsonify, g, Blueprint, Response
 from werkzeug.exceptions import HTTPException
 from ..web import app
-from .. import crypto, config, db, http, utils
+from .. import advanced, crypto, config, db, http, utils
 from ..omq import send_mule
 from ..utils import jsonify_with_base64
 from ..model.room import Room, get_accessible_rooms, get_deletions_deprecated
@@ -89,6 +89,19 @@ def legacy_check_user_room(
     if not no_perms:
         if not room.check_permission(user, **perms):
             abort(http.FORBIDDEN)
+
+    # Legacy endpoints cannot present a blinded-subject entitlement token, so
+    # advanced rooms are not accessible through them (moderators excepted).
+    if advanced.room_requires_entitlement(room.token) and not (
+        config.ADVANCED_SUBSCRIPTION_MODERATOR_BYPASS and room.check_moderator(user)
+    ):
+        abort(
+            Response(
+                'ENTITLEMENT_REQUIRED: this advanced community requires an active subscription',
+                status=http.FORBIDDEN,
+                mimetype='text/plain',
+            )
+        )
 
     if update_activity:
         user.update_room_activity(room)

@@ -310,6 +310,7 @@ def message_single(room, msg_id):
 
 @messages.post("/room/<Room:room>/message")
 @auth.user_required
+@auth.advanced_required
 def post_message(room):
     """
     Posts a new message to a room.
@@ -373,6 +374,7 @@ def post_message(room):
 
 @messages.put("/room/<Room:room>/message/<int:msg_id>")
 @auth.user_required
+@auth.advanced_required
 def edit_message(room, msg_id):
     """
     Edits a message, replacing its existing content with new content and a new signature.
@@ -420,6 +422,7 @@ def edit_message(room, msg_id):
 
 @messages.delete("/room/<Room:room>/message/<int:msg_id>")
 @auth.user_required
+@auth.advanced_required
 def remove_message(room, msg_id):
     """
     Remove a message by its message id

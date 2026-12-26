@@ -42,6 +42,16 @@ UPLOAD_PATH = 'uploads'
 ROOM_OVERRIDES = {}
 FILTER_SETTINGS = {}
 
+# Advanced-subscription gating (see sogs/advanced.py and
+# advanced-subscription.md).  Disabled by default: a stock PySOGS behaves
+# exactly as upstream until an operator configures an issuer and rooms.
+ADVANCED_SUBSCRIPTION_ENABLED = False
+ADVANCED_SUBSCRIPTION_AUDIENCE = 'advanced-sogs-1'
+ADVANCED_SUBSCRIPTION_SCOPE = 'community:advanced'
+ADVANCED_SUBSCRIPTION_ISSUER_ED_PK = ''
+ADVANCED_SUBSCRIPTION_ROOMS = set()
+ADVANCED_SUBSCRIPTION_MODERATOR_BYPASS = True
+
 # Will be true if we're running as a uwsgi app, false otherwise; used where we need to do things
 # only in one case or another (e.g. database initialization only via app mode).
 RUNNING_AS_APP = False
@@ -162,6 +172,18 @@ def load_config():
             'static_path': ('STATIC_PATH', path_exists, val_or_none),
         },
         'log': {'level': ('LOG_LEVEL',)},
+        'advanced_subscription': {
+            'enabled': bool_opt('ADVANCED_SUBSCRIPTION_ENABLED'),
+            'audience': ('ADVANCED_SUBSCRIPTION_AUDIENCE',),
+            'scope': ('ADVANCED_SUBSCRIPTION_SCOPE',),
+            'issuer_ed_pk': (
+                'ADVANCED_SUBSCRIPTION_ISSUER_ED_PK',
+                lambda x: x == '' or bool(re.fullmatch(r'[0-9a-fA-F]{64}', x)),
+                lambda x: x.lower(),
+            ),
+            'rooms': ('ADVANCED_SUBSCRIPTION_ROOMS', None, set_of_strs),
+            'moderator_bypass': bool_opt('ADVANCED_SUBSCRIPTION_MODERATOR_BYPASS'),
+        },
     }
 
     room_setting_map = {

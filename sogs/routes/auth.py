@@ -1,6 +1,6 @@
 from ..web import app
 from ..db import query
-from .. import config, crypto, http, utils
+from .. import advanced, config, crypto, http, utils
 from ..model.user import User
 from ..hashing import blake2b
 
@@ -154,6 +154,48 @@ def require_mod(room, *, admin=False):
         )
 
 
+def require_advanced_entitlement(room):
+    """Require a valid advanced-subscription entitlement for this room.
+
+    No-op unless advanced gating is enabled and this room is configured as
+    advanced.  Moderators/admins may bypass (configurable) so they can keep
+    moderating if their own subscription lapses.  Everyone else must present
+    an ``X-Advanced-Entitlement`` token bound to their blinded Session ID.
+    """
+    if not advanced.room_requires_entitlement(room.token):
+        return
+    if (
+        g.user is not None
+        and config.ADVANCED_SUBSCRIPTION_MODERATOR_BYPASS
+        and room.check_moderator(g.user)
+    ):
+        return
+    if g.user is None:
+        abort_with_reason(
+            http.FORBIDDEN,
+            'ENTITLEMENT_REQUIRED: this advanced community requires an active subscription',
+        )
+    try:
+        advanced.verify_request_entitlement(
+            request.headers.get('X-Advanced-Entitlement'), subject=g.user.session_id
+        )
+    except advanced.EntitlementError as e:
+        abort_with_reason(
+            http.FORBIDDEN, f'{e.reason}: this advanced community requires an active subscription'
+        )
+
+
+def advanced_required(f):
+    """Decorator requiring advanced entitlement for the `room` argument."""
+
+    @wraps(f)
+    def required_advanced_wrapper(*args, room, **kwargs):
+        require_advanced_entitlement(room)
+        return f(*args, room=room, **kwargs)
+
+    return required_advanced_wrapper
+
+
 def accessible_required(f):
     """Decorator for an endpoint that requires a user have accessible or read permission in the
     given room.  The function must take a `room` argument by name, as is typically used with flask
@@ -163,6 +205,7 @@ def accessible_required(f):
     def required_accessible_wrapper(*args, room, **kwargs):
         if not room.check_accessible(g.user):
             abort(http.NOT_FOUND)
+        require_advanced_entitlement(room)
         return f(*args, room=room, **kwargs)
 
     return required_accessible_wrapper
@@ -179,6 +222,7 @@ def read_required(f):
             abort_with_reason(
                 http.FORBIDDEN, "This endpoint requires room message 'read' permission"
             )
+        require_advanced_entitlement(room)
         return f(*args, room=room, **kwargs)
 
     return required_read_wrapper
