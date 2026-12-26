@@ -1,0 +1,36 @@
+# The community server. Settings: deploy/.env (see .env.example) and deploy/data/sogs.ini.
+name: session-community
+services:
+  sogs:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: session-community
+    init: true
+    restart: unless-stopped
+    environment:
+      SOGS_CONFIG: /data/sogs.ini
+      SOGS_NEW_KEY: ${SOGS_NEW_KEY:-}
+    volumes:
+      - ./data:/data
+    ports:
+      - "${SOGS_BIND:-127.0.0.1:8099}:8080"
+    tmpfs: ["/tmp:mode=1777,size=64m"]
+    mem_limit: 512m
+    pids_limit: 100
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/capabilities', timeout=5)"]
+      interval: 1m
+      timeout: 10s
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+networks:
+  default:
+    ipam:
+      config: [{subnet: "${SOGS_SUBNET:-10.213.98.32/28}"}]

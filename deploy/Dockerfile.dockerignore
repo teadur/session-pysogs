@@ -1,0 +1,6 @@
+*
+!sogs
+!deploy/session-foundation.gpg
+!deploy/uwsgi.ini
+!deploy/start.sh
+**/__pycache__

@@ -1,0 +1,19 @@
+; Copy to deploy/data/sogs.ini. All other settings: sogs.ini.sample at the top of the repository.
+[db]
+url = sqlite:////data/sogs.db
+
+[crypto]
+key_file = /data/key_x25519
+
+[net]
+; The public address, which is in the link people join with.
+base_url = https://community.example.org
+; No direct OxenMQ connections from outside. Session apps don't use them.
+omq_listen =
+omq_internal = ipc:///tmp/omq.sock
+; Until the community is announced, the web pages show neither the list of rooms nor messages.
+http_show_index = no
+http_show_recent = no
+
+[log]
+level = INFO

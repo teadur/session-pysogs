@@ -11,3 +11,7 @@ __pycache__
 
 # This file is for local config which we never want committed:
 /sogs.ini
+
+# The running server's key, database and settings
+/deploy/data/
+/deploy/.env
